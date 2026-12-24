@@ -102,12 +102,22 @@ get_country <- function(x) {
   x_upper <- toupper(x)
   x_lower <- tolower(x)
 
+  # Dependent territories carry the ISO code of their sovereign state
+  # (Clipperton I. is "FR", Baikonur is "KZ"), so a code can match several
+  # rows; the code refers to the state itself, which is the largest of them.
+  largest_of <- function(idx) {
+    if (length(idx) > 1) {
+      idx <- idx[which.max(as.numeric(sf::st_area(countries_data[idx, ])))]
+    }
+    idx
+  }
+
   # Try ISO2
-  idx <- which(toupper(countries_data$iso2) == x_upper)
+  idx <- largest_of(which(toupper(countries_data$iso2) == x_upper))
   if (length(idx) == 1) return(countries_data[idx, ])
 
   # Try ISO3
-  idx <- which(toupper(countries_data$iso3) == x_upper)
+  idx <- largest_of(which(toupper(countries_data$iso3) == x_upper))
   if (length(idx) == 1) return(countries_data[idx, ])
 
   # Try exact name
