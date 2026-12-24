@@ -11,7 +11,7 @@
 #'     \item{area_core}{Area of core region (same as original support)}
 #'     \item{area_halo}{Area of halo region (AoE minus core, after masking)}
 #'     \item{area_aoe}{Total AoE area after masking}
-#'     \item{halo_core_ratio}{Ratio of halo to core area (theoretically 3.0 without mask)}
+#'     \item{halo_core_ratio}{Ratio of halo to core area (theoretically `(1 + scale)^2 - 1` without mask, 1.0 at the default scale)}
 #'     \item{pct_masked}{Percentage of theoretical AoE area removed by masking}
 #'   }
 #'
@@ -19,8 +19,8 @@
 #' With scale \eqn{s}, the AoE expands by multiplier \eqn{(1+s)} from centroid,
 #' resulting in \eqn{(1+s)^2} times the area. The theoretical halo:core ratio
 #' is \eqn{(1+s)^2 - 1}:
-#' - Scale 1 (default): ratio 3.0 (core 1 part, halo 3 parts)
-#' - Scale 0.414: ratio 1.0 (equal areas)
+#' - Scale `sqrt(2) - 1`, about 0.414 (default): ratio 1.0 (equal areas)
+#' - Scale 1: ratio 3.0 (core 1 part, halo 3 parts)
 #'
 #' Masking reduces the halo (and thus the ratio) when the AoE extends beyond
 #' hard boundaries.
