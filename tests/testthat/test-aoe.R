@@ -727,6 +727,10 @@ test_that("plot.aoe_result runs without error", {
 
   result <- aoe(pts, support)
 
+  # A NULL device draws without writing Rplots.pdf
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off(), add = TRUE)
+
   # Should plot without error
   expect_silent(plot(result))
   expect_silent(plot(result, show_aoe = FALSE))

@@ -40,3 +40,6 @@ areaOfEffect.Rcheck/
 # CRAN submission file (regenerated on each submission)
 CRAN-SUBMISSION
 .run*
+
+# Default graphics device output of non-interactive R
+Rplots.pdf

@@ -32,3 +32,4 @@
 ^sidecars$
 ^CITATION\.cff$
 ^\.gitattributes$
+^(.*/)?Rplots\.pdf$
