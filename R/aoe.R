@@ -598,35 +598,76 @@ buffer_geometry <- function(geom, scale, crs) {
   discriminant <- perimeter^2 + 4 * pi * target_halo_area
   initial_dist <- (-perimeter + sqrt(discriminant)) / (2 * pi)
 
-  # Binary search to find exact buffer distance
-  # Start with bounds around the initial estimate
-  low <- initial_dist * 0.5
-  high <- initial_dist * 2.0
+  buffered_area <- function(dist) {
+    as.numeric(sf::st_area(sf::st_buffer(geom, dist)))
+  }
   tolerance <- target_total_area * 0.0001  # 0.01% tolerance
 
-  for (i in 1:50) {  # Max 50 iterations
-    mid <- (low + high) / 2
-    buffered <- sf::st_buffer(geom, mid)
-    current_area <- as.numeric(sf::st_area(buffered))
+  # Binary search to find exact buffer distance
+  # Start with bounds around the initial estimate
+  search <- bisect_buffer_distance(
+    buffered_area, target_total_area,
+    low = initial_dist * 0.5, high = initial_dist * 2.0,
+    tolerance = tolerance
+  )
 
-    if (abs(current_area - target_total_area) < tolerance) {
-      break
+  if (!search$converged) {
+    # The estimate assumes a single convex part. Buffers of concave shapes
+    # overlap themselves (distance above the estimate) and every part of a
+    # multi-part shape adds its own corner area (distance below it), so the
+    # bounds are rebuilt from measured areas: zero below, doubling above.
+    low <- 0
+    high <- initial_dist * 2.0
+    for (i in 1:60) {
+      if (buffered_area(high) >= target_total_area) break
+      low <- high
+      high <- high * 2
+    }
+    search <- bisect_buffer_distance(
+      buffered_area, target_total_area,
+      low = low, high = high, tolerance = tolerance
+    )
+  }
+
+  # Final buffer with found distance
+  geom_result <- sf::st_buffer(geom, search$dist)
+
+  # Ensure CRS is set
+  sf::st_crs(geom_result) <- crs
+
+  geom_result
+}
+
+
+#' Bisect for the buffer distance that gives a target area
+#'
+#' @param buffered_area Function returning the buffered area for a distance
+#' @param target_area Target area of the buffered geometry
+#' @param low,high Bounds of the search interval
+#' @param tolerance Absolute area tolerance
+#' @param max_iter Maximum number of bisection steps
+#'
+#' @return List with `dist` (last distance tried) and `converged` (logical)
+#' @noRd
+bisect_buffer_distance <- function(buffered_area, target_area, low, high,
+                                   tolerance, max_iter = 50) {
+  mid <- (low + high) / 2
+  for (i in seq_len(max_iter)) {
+    mid <- (low + high) / 2
+    current_area <- buffered_area(mid)
+
+    if (abs(current_area - target_area) < tolerance) {
+      return(list(dist = mid, converged = TRUE))
     }
 
-    if (current_area < target_total_area) {
+    if (current_area < target_area) {
       low <- mid
     } else {
       high <- mid
     }
   }
 
-  # Final buffer with found distance
-  geom_result <- sf::st_buffer(geom, mid)
-
-  # Ensure CRS is set
-  sf::st_crs(geom_result) <- crs
-
-  geom_result
+  list(dist = mid, converged = FALSE)
 }
 
 
