@@ -986,3 +986,103 @@ test_that("largest_polygon message shows correct statistics", {
     "1 smaller polygon"
   )
 })
+
+square_at <- function(x0, y0, side) {
+  sf::st_polygon(list(cbind(
+    c(x0, x0 + side, x0 + side, x0, x0),
+    c(y0, y0, y0 + side, y0 + side, y0)
+  )))
+}
+
+test_that("summary() matches areas to supports by support_id", {
+  supports <- sf::st_as_sf(
+    data.frame(id = 1:2),
+    geometry = sf::st_sfc(square_at(0, 0, 100), square_at(1000, 1000, 50)),
+    crs = 32631
+  )
+  pts <- sf::st_as_sf(
+    data.frame(id = 1:2),
+    geometry = sf::st_sfc(sf::st_point(c(50, 50)), sf::st_point(c(1010, 1010))),
+    crs = 32631
+  )
+  result <- aoe(pts, supports, scale = 1)
+
+  summ <- summary(result)
+  expect_equal(summ$area_original[summ$support_id == "1"], 10000)
+  expect_equal(summ$area_original[summ$support_id == "2"], 2500)
+
+  # Reordered rows keep each support's own area
+  summ_rev <- summary(result[2:1, ])
+  expect_equal(summ_rev$support_id, c("2", "1"))
+  expect_equal(summ_rev$area_original, c(2500, 10000))
+})
+
+test_that("summary() works when a support holds no points", {
+  supports <- sf::st_as_sf(
+    data.frame(id = 1:2),
+    geometry = sf::st_sfc(square_at(0, 0, 100), square_at(1000, 1000, 50)),
+    crs = 32631
+  )
+  pts <- sf::st_as_sf(
+    data.frame(id = 1),
+    geometry = sf::st_sfc(sf::st_point(c(50, 50))),
+    crs = 32631
+  )
+  result <- aoe(pts, supports, scale = 1)
+
+  summ <- summary(result)
+  expect_equal(summ$support_id, "1")
+  expect_equal(summ$area_original, 10000)
+
+  # No points at all
+  empty <- aoe(pts[0, ], supports, scale = 1)
+  expect_equal(nrow(summary(empty)), 0)
+})
+
+test_that("buffer reaches the target area for concave and multi-part supports", {
+  achieved_ratio <- function(geom, scale) {
+    geom <- sf::st_sfc(geom, crs = 32631)
+    buffered <- buffer_geometry(geom, scale = scale, crs = sf::st_crs(32631))
+    as.numeric(sf::st_area(buffered)) /
+      (as.numeric(sf::st_area(geom)) * (1 + scale)^2)
+  }
+
+  # Fifty parallel strips: their buffers merge, so the distance needed lies
+  # far above the single-convex-part estimate
+  strips <- do.call(c, lapply(0:49, function(i) {
+    sf::st_sfc(sf::st_polygon(list(cbind(
+      c(2 * i, 2 * i + 1, 2 * i + 1, 2 * i, 2 * i), c(0, 0, 100, 100, 0)
+    ))))
+  }))
+  islands <- sf::st_union(strips)[[1]]
+  expect_equal(achieved_ratio(islands, 1), 1, tolerance = 1e-3)
+  expect_equal(achieved_ratio(islands, 3), 1, tolerance = 1e-3)
+
+  # The same strips joined along one edge into a single comb-shaped polygon
+  spine <- sf::st_sfc(sf::st_polygon(list(cbind(
+    c(0, 99, 99, 0, 0), c(-1, -1, 0, 0, -1)
+  ))))
+  comb <- sf::st_union(c(strips, spine))[[1]]
+  expect_equal(achieved_ratio(comb, 1), 1, tolerance = 1e-3)
+
+  # Many small far-apart parts: each adds its own corner area, so the
+  # distance needed lies far below the estimate
+  dots <- sf::st_union(do.call(c, lapply(0:99, function(i) {
+    sf::st_sfc(square_at(1e5 * (i %% 10), 1e5 * (i %/% 10), 1))
+  })))[[1]]
+  expect_equal(achieved_ratio(dots, 1000), 1, tolerance = 1e-3)
+
+  # Convex shapes keep converging from the estimate
+  expect_equal(achieved_ratio(square_at(0, 0, 100), 1), 1, tolerance = 1e-3)
+})
+
+test_that("ISO codes shared with dependent territories resolve to the state", {
+  expect_equal(get_country("FR")$name, "France")
+  expect_equal(get_country("FRA")$name, "France")
+  expect_equal(get_country("BR")$name, "Brazil")
+  expect_equal(get_country("BRA")$name, "Brazil")
+  expect_equal(get_country("KZ")$name, "Kazakhstan")
+  expect_equal(get_country("AU")$name, "Australia")
+  expect_equal(get_country("AUS")$name, "Australia")
+  expect_equal(get_country("AT")$name, "Austria")
+})
