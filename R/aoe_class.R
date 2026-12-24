@@ -70,12 +70,15 @@ summary.aoe_result <- function(object, ...) {
 
   geoms <- attr(object, "aoe_geometries")
   if (!is.null(geoms) && length(geoms) > 0) {
-    result$area_original <- vapply(geoms, function(g) {
+    # Supports without points have a geometry but no summary row, and the
+    # rows follow the order of the points, so areas are matched by support_id
+    row_geoms <- geoms[match(result$support_id, names(geoms))]
+    result$area_original <- vapply(row_geoms, function(g) {
       as.numeric(sf::st_area(g$original))
-    }, numeric(1))
-    result$area_aoe <- vapply(geoms, function(g) {
+    }, numeric(1), USE.NAMES = FALSE)
+    result$area_aoe <- vapply(row_geoms, function(g) {
       as.numeric(sf::st_area(g$aoe_final))
-    }, numeric(1))
+    }, numeric(1), USE.NAMES = FALSE)
     result$area_ratio <- result$area_aoe / result$area_original
   }
 
