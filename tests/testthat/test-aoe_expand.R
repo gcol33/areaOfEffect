@@ -141,6 +141,72 @@ test_that("aoe_expand respects max_dist cap", {
 })
 
 
+test_that("max_dist is the buffer distance for any support shape", {
+  polygon <- function(...) sf::st_polygon(list(rbind(...)))
+  shapes <- list(
+    strip = polygon(c(0, 0), c(1000, 0), c(1000, 10), c(0, 10), c(0, 0)),
+    square = polygon(c(0, 0), c(100, 0), c(100, 100), c(0, 100), c(0, 0)),
+    # The buffer fills the slot, so its area grows slower than its distance
+    slotted = polygon(c(0, 0), c(100, 0), c(100, 100), c(51, 100), c(51, 2),
+                      c(49, 2), c(49, 100), c(0, 100), c(0, 0))
+  )
+
+  for (shape in names(shapes)) {
+    support <- sf::st_sf(id = 1, geometry = sf::st_sfc(shapes[[shape]], crs = 32631))
+    # Below the lower edge: 19.99 lies within the cap of 20, 20.01 beyond it
+    pts <- sf::st_as_sf(data.frame(x = 25, y = c(1, -10, -19.99, -20.01, -60)),
+                        coords = c("x", "y"), crs = 32631)
+
+    expect_warning(
+      result <- aoe_expand(pts, support, min_points = 4, max_dist = 20, max_area = Inf),
+      "Could not reach"
+    )
+    expect_equal(result$point_id, c("1", "2", "3"), info = shape)
+
+    info <- attr(result, "expansion_info")
+    expect_equal(info$cap_hit, "max_dist", info = shape)
+
+    aoe <- attr(result, "aoe_geometries")[[1]]$aoe_raw
+    expect_equal(unname(sf::st_bbox(aoe)["ymin"]), -20, tolerance = 1e-8, info = shape)
+    halo_ratio <- as.numeric(sf::st_area(aoe)) / as.numeric(sf::st_area(support)) - 1
+    expect_equal((1 + info$scale_used)^2 - 1, halo_ratio, info = shape)
+  }
+})
+
+
+test_that("a target within reach never expands beyond max_dist", {
+  support <- sf::st_sf(id = 1, geometry = sf::st_sfc(sf::st_polygon(list(
+    cbind(c(0, 1000, 1000, 0, 0), c(0, 0, 10, 10, 0))
+  )), crs = 32631))
+  pts <- sf::st_as_sf(data.frame(x = 500, y = c(5, -19.99)),
+                      coords = c("x", "y"), crs = 32631)
+
+  result <- aoe_expand(pts, support, min_points = 2, max_dist = 20, max_area = Inf)
+
+  expect_true(attr(result, "target_reached"))
+  aoe <- attr(result, "aoe_geometries")[[1]]$aoe_raw
+  expect_gte(sf::st_bbox(aoe)[["ymin"]], -20)
+})
+
+
+test_that("the tighter of max_area and max_dist applies", {
+  support <- sf::st_sf(id = 1, geometry = sf::st_sfc(sf::st_polygon(list(
+    cbind(c(0, 1000, 1000, 0, 0), c(0, 0, 10, 10, 0))
+  )), crs = 32631))
+  pts <- sf::st_as_sf(data.frame(x = 500, y = c(5, -19)),
+                      coords = c("x", "y"), crs = 32631)
+
+  # A 20 m buffer of the strip has a halo of about 4 times its area
+  expect_warning(
+    result <- aoe_expand(pts, support, min_points = 2, max_dist = 20, max_area = 2),
+    "Could not reach"
+  )
+  info <- attr(result, "expansion_info")
+  expect_equal(info$cap_hit, "max_area")
+  expect_equal(info$scale_used, sqrt(3) - 1)
+})
+
+
 test_that("aoe_expand returns scale=0 when core has enough points", {
   skip_if_not_installed("sf")
   library(sf)

@@ -15,7 +15,8 @@
 #' @param max_area Maximum halo area as a proportion of the original support area.
 #'   Default is 2, meaning halo area cannot exceed twice the support area
 #'   (total AoE <= 3x original). Set to `Inf` to disable.
-#' @param max_dist Maximum expansion distance in CRS units. For the buffer method,
+#' @param max_dist Maximum expansion distance in CRS units (metres for
+#'   longitude/latitude data, as in [sf::st_buffer()] with s2). For the buffer method,
 #'   this is the maximum buffer distance. For the stamp method, this is converted
 #'   to a maximum scale based on the support's characteristic radius.
 #'   Default is `NULL` (no distance cap).
@@ -46,7 +47,8 @@
 #' Default max_area = 2 means scale <= 0.732 (total area <= 3x).
 #'
 #' **max_dist** (absolute): Limits expansion distance in CRS units.
-#' For buffer method, this is the buffer distance directly.
+#' For buffer method, this is the buffer distance directly: at the cap the AoE
+#' is the support buffered by `max_dist`, whatever the shape of the support.
 #' For stamp method, converted to scale via `max_dist / characteristic_radius`
 #' where characteristic_radius = sqrt(area / pi).
 #'
@@ -286,17 +288,14 @@ expand_single_support <- function(points, support_row, support_id,
 
   max_scale_dist <- Inf
   if (!is.null(max_dist)) {
-    if (method == "buffer") {
-      # For buffer, max_dist is the buffer distance
-      # Buffer distance d gives halo area ~ pi*d^2 + P*d
-      # Approximate: scale where buffer_dist = max_dist
-      # We'll use binary search anyway, so just estimate
-      characteristic_radius <- sqrt(original_area / pi)
-      max_scale_dist <- max_dist / characteristic_radius
+    max_scale_dist <- if (method == "buffer") {
+      # Scale whose halo area is the area of a buffer of width max_dist
+      capped_area <- as.numeric(sf::st_area(sf::st_buffer(support_geom, max_dist)))
+      max(0, sqrt(capped_area / original_area) - 1)
     } else {
-      # For stamp, expansion distance ~ scale * characteristic_radius
-      characteristic_radius <- sqrt(original_area / pi)
-      max_scale_dist <- max_dist / characteristic_radius
+      # Stamp moves a boundary point at the characteristic radius by
+      # scale * radius
+      max_dist / sqrt(original_area / pi)
     }
   }
 
@@ -310,11 +309,13 @@ expand_single_support <- function(points, support_row, support_id,
       return(list(count = sum(in_core), aoe_geom = support_geom))
     }
 
-    mult <- 1 + s
-    if (method == "buffer") {
-      aoe_raw <- buffer_geometry(support_geom, scale = s, crs = target_crs)
+    if (method == "stamp") {
+      aoe_raw <- scale_geometry(support_geom, ref_point, multiplier = 1 + s, crs = target_crs)
+    } else if (s >= max_scale_dist) {
+      aoe_raw <- sf::st_buffer(support_geom, max_dist)
     } else {
-      aoe_raw <- scale_geometry(support_geom, ref_point, multiplier = mult, crs = target_crs)
+      aoe_raw <- buffer_geometry(support_geom, scale = s, crs = target_crs,
+                                 max_dist = max_dist)
     }
     aoe_raw <- sf::st_make_valid(aoe_raw)
 

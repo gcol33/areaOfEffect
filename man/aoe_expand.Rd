@@ -34,7 +34,8 @@ The function finds the smallest scale that includes at least this many points.}
 Default is 2, meaning halo area cannot exceed twice the support area
 (total AoE <= 3x original). Set to \code{Inf} to disable.}
 
-\item{max_dist}{Maximum expansion distance in CRS units. For the buffer method,
+\item{max_dist}{Maximum expansion distance in CRS units (metres for
+longitude/latitude data, as in \code{\link[sf:st_buffer]{sf::st_buffer()}} with s2). For the buffer method,
 this is the maximum buffer distance. For the stamp method, this is converted
 to a maximum scale based on the support's characteristic radius.
 Default is \code{NULL} (no distance cap).}
@@ -105,7 +106,8 @@ The corresponding scale is \code{sqrt(1 + max_area) - 1}.
 Default max_area = 2 means scale <= 0.732 (total area <= 3x).
 
 \strong{max_dist} (absolute): Limits expansion distance in CRS units.
-For buffer method, this is the buffer distance directly.
+For buffer method, this is the buffer distance directly: at the cap the AoE
+is the support buffered by \code{max_dist}, whatever the shape of the support.
 For stamp method, converted to scale via \code{max_dist / characteristic_radius}
 where characteristic_radius = sqrt(area / pi).
 }

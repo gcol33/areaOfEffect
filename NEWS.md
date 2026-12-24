@@ -1,5 +1,6 @@
 # areaOfEffect (development version)
 
+* `aoe_expand(method = "buffer")` treats `max_dist` as the buffer distance, as documented. Before, it was converted to a scale through the radius of a circle with the area of the support, which stopped the expansion too early for elongated supports (a 1000 x 10 strip with `max_dist = 20` was buffered by about 4).
 * `aoe_border()` now assigns sides along the whole border. A location is on the left or the right of the border according to the border segment nearest to it; before, the buffer was cut along the straight line through the first and last vertex of the border, so for a curved border locations on both sides of the line could receive the same side. Results for straight borders are unchanged. The split no longer uses lwgeom, which is dropped from Suggests.
 * `aoe_border()` transforms `sf` points to the CRS of `border` instead of failing with `st_crs(x) == st_crs(y) is not TRUE`.
 * `aoe_border()` checks `width`, `area`, `halo_width` and `halo_area` and reports which argument is not a single positive number. `halo_width = 0` is accepted and gives core zones only.

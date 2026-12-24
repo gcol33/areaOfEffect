@@ -582,10 +582,13 @@ filter_largest_polygon <- function(support, largest_polygon) {
 #' @param geom An sfc geometry
 #' @param scale Scale factor (halo area = original_area * ((1 + scale)^2 - 1))
 #' @param crs The CRS to apply to the result
+#' @param max_dist Upper limit of the buffer distance, or NULL for no limit.
+#'   The area search stops within a tolerance and could otherwise end slightly
+#'   beyond a distance the caller must not exceed.
 #'
 #' @return Buffered sfc geometry with CRS preserved
 #' @noRd
-buffer_geometry <- function(geom, scale, crs) {
+buffer_geometry <- function(geom, scale, crs, max_dist = NULL) {
   # Calculate target total area (original + halo)
   original_area <- as.numeric(sf::st_area(geom))
   multiplier <- 1 + scale
@@ -630,7 +633,7 @@ buffer_geometry <- function(geom, scale, crs) {
   }
 
   # Final buffer with found distance
-  geom_result <- sf::st_buffer(geom, search$dist)
+  geom_result <- sf::st_buffer(geom, min(search$dist, max_dist))
 
   # Ensure CRS is set
   sf::st_crs(geom_result) <- crs
