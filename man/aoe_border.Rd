@@ -19,22 +19,25 @@ aoe_border(
 }
 \arguments{
 \item{points}{An \code{sf} object with POINT geometries, or a data.frame with
-coordinate columns.}
+coordinate columns. \code{sf} points in another CRS are transformed to the CRS
+of \code{border}; data.frame coordinates are read as being in the CRS of
+\code{border}.}
 
 \item{border}{An \code{sf} object with LINESTRING or MULTILINESTRING geometry
 representing the border.}
 
 \item{width}{Buffer width in meters (for projected CRS) or degrees (for
 geographic CRS). Creates core zone within this distance of the border.
-Cannot be used together with \code{area}.}
+A single positive number. Cannot be used together with \code{area}.}
 
 \item{area}{Target area for each side's core zone. The function finds the
 buffer width that produces this area per side. If \code{mask} is provided,
 the width is adjusted to achieve the target area \emph{after} masking.
 Cannot be used together with \code{width}.}
 
-\item{halo_width}{Width of the halo zone beyond the core. If \code{NULL}
-(default), equals the core width for symmetric zones.}
+\item{halo_width}{Width of the halo zone beyond the core, a single
+non-negative number (\code{0} gives core zones only). If \code{NULL} (default),
+equals the core width for symmetric zones.}
 
 \item{halo_area}{Target area for each side's halo zone. Alternative to
 \code{halo_width}. If \code{NULL} and \code{halo_width} is \code{NULL}, defaults to equal
@@ -82,8 +85,11 @@ The function creates symmetric buffer zones around a border line:
 \item \strong{Pruned}: Points outside the halo zone (not returned)
 }
 
-Each zone is split by the border line to determine which side the point
-falls on.
+Each zone is split along the border line to determine which side the point
+falls on. A location lies on the left or the right of the border according
+to the border segment nearest to it, so the two sides follow a curved border
+along its whole length. Beyond the two ends of the border, the sides are
+separated by the straight continuation of its first and last segment.
 \subsection{Equal area across sides}{
 
 When using the \code{area} parameter, the buffer width is calculated to produce

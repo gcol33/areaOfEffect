@@ -5,18 +5,21 @@
 #' Creates equal-area buffer zones on both sides of the border.
 #'
 #' @param points An `sf` object with POINT geometries, or a data.frame with
-#'   coordinate columns.
+#'   coordinate columns. `sf` points in another CRS are transformed to the CRS
+#'   of `border`; data.frame coordinates are read as being in the CRS of
+#'   `border`.
 #' @param border An `sf` object with LINESTRING or MULTILINESTRING geometry
 #'   representing the border.
 #' @param width Buffer width in meters (for projected CRS) or degrees (for
 #'   geographic CRS). Creates core zone within this distance of the border.
-#'   Cannot be used together with `area`.
+#'   A single positive number. Cannot be used together with `area`.
 #' @param area Target area for each side's core zone. The function finds the
 #'   buffer width that produces this area per side. If `mask` is provided,
 #'   the width is adjusted to achieve the target area *after* masking.
 #'   Cannot be used together with `width`.
-#' @param halo_width Width of the halo zone beyond the core. If `NULL`
-#'   (default), equals the core width for symmetric zones.
+#' @param halo_width Width of the halo zone beyond the core, a single
+#'   non-negative number (`0` gives core zones only). If `NULL` (default),
+#'   equals the core width for symmetric zones.
 #' @param halo_area Target area for each side's halo zone. Alternative to
 #'   `halo_width`. If `NULL` and `halo_width` is `NULL`, defaults to equal
 #'   area as core.
@@ -48,8 +51,11 @@
 #' 2. **Halo zone**: Points beyond core but within `width + halo_width`
 #' 3. **Pruned**: Points outside the halo zone (not returned)
 #'
-#' Each zone is split by the border line to determine which side the point
-#' falls on.
+#' Each zone is split along the border line to determine which side the point
+#' falls on. A location lies on the left or the right of the border according
+#' to the border segment nearest to it, so the two sides follow a curved border
+#' along its whole length. Beyond the two ends of the border, the sides are
+#' separated by the straight continuation of its first and last segment.
 #'
 #' ## Equal area across sides
 #' When using the `area` parameter, the buffer width is calculated to produce
@@ -110,6 +116,11 @@ aoe_border <- function(points, border, width = NULL, area = NULL,
   points <- to_sf(points, crs, coords)
   mask <- to_sf(mask, crs)
 
+  if (!inherits(points, "sf")) {
+    stop("`points` must be an sf object or a data.frame with coordinate columns",
+         call. = FALSE)
+  }
+
   # Validate geometry types
   border_type <- unique(sf::st_geometry_type(border))
   if (!all(border_type %in% c("LINESTRING", "MULTILINESTRING"))) {
@@ -118,6 +129,15 @@ aoe_border <- function(points, border, width = NULL, area = NULL,
 
   if (!all(sf::st_geometry_type(points) == "POINT")) {
     stop("`points` must have POINT geometry", call. = FALSE)
+  }
+
+  points_crs <- sf::st_crs(points)
+  if (is.na(points_crs) != is.na(crs)) {
+    stop("`points` and `border` must both have a CRS, or both have none",
+         call. = FALSE)
+  }
+  if (!is.na(crs) && points_crs != crs) {
+    points <- sf::st_transform(points, crs)
   }
 
   # Validate width/area parameters
@@ -133,9 +153,15 @@ aoe_border <- function(points, border, width = NULL, area = NULL,
     stop("Cannot specify both `halo_width` and `halo_area`.", call. = FALSE)
   }
 
+  check_single_number(width, "width")
+  check_single_number(area, "area")
+  check_single_number(halo_width, "halo_width", allow_zero = TRUE)
+  check_single_number(halo_area, "halo_area")
+
   # Validate side_names
-  if (length(side_names) != 2) {
-    stop("`side_names` must be a character vector of length 2", call. = FALSE)
+  if (!is.character(side_names) || length(side_names) != 2 ||
+      anyNA(side_names) || side_names[1] == side_names[2]) {
+    stop("`side_names` must be two different character strings", call. = FALSE)
   }
 
   # Create point IDs
@@ -200,8 +226,7 @@ aoe_border <- function(points, border, width = NULL, area = NULL,
   core_buffer <- sf::st_make_valid(core_buffer)
   total_buffer <- sf::st_make_valid(total_buffer)
 
-  # Split buffers by the border line to get two sides
-  # Use a thin buffer around the line to create a splitting polygon
+  # Split buffers along the border line to get two sides
   split_result_core <- split_by_line(core_buffer, border_geom, crs)
   split_result_total <- split_by_line(total_buffer, border_geom, crs)
 
@@ -211,64 +236,30 @@ aoe_border <- function(points, border, width = NULL, area = NULL,
   side2_total <- split_result_total$side2
 
   # Halo = total minus core
-  side1_halo <- sf::st_difference(side1_total, side1_core)
-  side2_halo <- sf::st_difference(side2_total, side2_core)
+  side1_halo <- zone_difference(side1_total, side1_core)
+  side2_halo <- zone_difference(side2_total, side2_core)
 
-  # Make valid after difference
-  side1_halo <- sf::st_make_valid(side1_halo)
-  side2_halo <- sf::st_make_valid(side2_halo)
+  # Classify points; the first matching zone wins for points on a shared edge
+  zones <- list(side1_core, side2_core, side1_halo, side2_halo)
+  zone_side <- side_names[c(1, 2, 1, 2)]
+  zone_class <- c("core", "core", "halo", "halo")
+  in_zone <- vapply(zones, function(zone) {
+    lengths(sf::st_intersects(points, zone)) > 0
+  }, logical(nrow(points)))
+  in_zone <- matrix(in_zone, nrow = nrow(points))
+  zone_idx <- apply(in_zone, 1, function(hit) if (any(hit)) which(hit)[1] else NA_integer_)
+  zone_idx <- as.integer(zone_idx)
+  keep <- !is.na(zone_idx)
 
-  # Classify points
-  result_list <- list()
+  result <- points[keep, ]
+  result$point_id <- result$.point_id_internal
+  result$side <- zone_side[zone_idx[keep]]
+  result$aoe_class <- zone_class[zone_idx[keep]]
+  result$.point_id_internal <- NULL
 
-  # Check each point
-  for (i in seq_len(nrow(points))) {
-    pt <- points[i, ]
-    pt_geom <- sf::st_geometry(pt)
-
-    # Determine side and class
-    in_side1_core <- isTRUE(sf::st_intersects(pt_geom, side1_core, sparse = FALSE)[1, 1])
-    in_side2_core <- isTRUE(sf::st_intersects(pt_geom, side2_core, sparse = FALSE)[1, 1])
-    in_side1_halo <- isTRUE(sf::st_intersects(pt_geom, side1_halo, sparse = FALSE)[1, 1])
-    in_side2_halo <- isTRUE(sf::st_intersects(pt_geom, side2_halo, sparse = FALSE)[1, 1])
-
-    if (in_side1_core) {
-      pt$side <- side_names[1]
-      pt$aoe_class <- "core"
-      result_list[[length(result_list) + 1]] <- pt
-    } else if (in_side2_core) {
-      pt$side <- side_names[2]
-      pt$aoe_class <- "core"
-      result_list[[length(result_list) + 1]] <- pt
-    } else if (in_side1_halo) {
-      pt$side <- side_names[1]
-      pt$aoe_class <- "halo"
-      result_list[[length(result_list) + 1]] <- pt
-    } else if (in_side2_halo) {
-      pt$side <- side_names[2]
-      pt$aoe_class <- "halo"
-      result_list[[length(result_list) + 1]] <- pt
-    }
-    # Otherwise pruned (not added)
-  }
-
-  # Combine results
-  if (length(result_list) == 0) {
-    result <- points[0, ]
-    result$point_id <- character(0)
-    result$side <- character(0)
-    result$aoe_class <- character(0)
-    result$.point_id_internal <- NULL
-  } else {
-    result <- do.call(rbind, result_list)
-    result$point_id <- result$.point_id_internal
-    result$.point_id_internal <- NULL
-
-    # Reorder columns
-    geom_col <- attr(result, "sf_column")
-    other_cols <- setdiff(names(result), c("point_id", "side", "aoe_class", geom_col))
-    result <- result[, c("point_id", "side", "aoe_class", other_cols, geom_col)]
-  }
+  geom_col <- attr(result, "sf_column")
+  other_cols <- setdiff(names(result), c("point_id", "side", "aoe_class", geom_col))
+  result <- result[, c("point_id", "side", "aoe_class", other_cols, geom_col)]
 
   row.names(result) <- NULL
 
@@ -294,6 +285,29 @@ aoe_border <- function(points, border, width = NULL, area = NULL,
 }
 
 
+#' Check that an optional argument is a single finite number
+#'
+#' @param x Value to check; `NULL` is accepted.
+#' @param name Argument name used in the error message.
+#' @param allow_zero If `TRUE`, zero is accepted.
+#'
+#' @return `x`, invisibly.
+#' @noRd
+check_single_number <- function(x, name, allow_zero = FALSE) {
+  if (is.null(x)) {
+    return(invisible(x))
+  }
+  ok <- is.numeric(x) && length(x) == 1 && is.finite(x) &&
+    (x > 0 || (allow_zero && x == 0))
+  if (!ok) {
+    stop(sprintf("`%s` must be a single %s number", name,
+                 if (allow_zero) "non-negative" else "positive"),
+         call. = FALSE)
+  }
+  invisible(x)
+}
+
+
 #' Find buffer width that produces target area per side
 #'
 #' @param border_geom Border line geometry (sfc)
@@ -304,46 +318,13 @@ aoe_border <- function(points, border, width = NULL, area = NULL,
 #' @return Buffer width
 #' @keywords internal
 find_border_width <- function(border_geom, target_area, mask_geom, crs) {
-  # Binary search for the width that gives target area
-  # Initial guess based on line length
-  line_length <- as.numeric(sf::st_length(border_geom))
-
-  # For a line of length L, buffer width w gives approximate area 2*L*w per side
-  # So initial guess: w = target_area / (2 * L)
-  w_guess <- target_area / (2 * line_length)
-
-  # Binary search bounds
-  w_low <- w_guess / 10
-  w_high <- w_guess * 10
-
-  for (iter in 1:50) {
-    w_mid <- (w_low + w_high) / 2
-
-    # Calculate area at this width
-    buffer <- sf::st_buffer(border_geom, w_mid)
-    if (!is.null(mask_geom)) {
-      buffer <- sf::st_intersection(buffer, mask_geom)
-    }
-    buffer <- sf::st_make_valid(buffer)
-
-    # Split and get area of one side
-    split_result <- split_by_line(buffer, border_geom, crs)
-    area_side1 <- as.numeric(sf::st_area(split_result$side1))
-
-    # Check convergence
-    if (abs(area_side1 - target_area) / target_area < 0.01) {
-      return(w_mid)
-    }
-
-    if (area_side1 < target_area) {
-      w_low <- w_mid
-    } else {
-      w_high <- w_mid
-    }
+  area_at <- function(w) {
+    buffer <- border_buffer(border_geom, w, mask_geom)
+    as.numeric(sf::st_area(split_by_line(buffer, border_geom, crs)$side1))
   }
 
-  warning("Width search did not fully converge", call. = FALSE)
-  w_mid
+  search_width(area_at, target_area, border_geom,
+               "Width search did not fully converge")
 }
 
 
@@ -358,54 +339,96 @@ find_border_width <- function(border_geom, target_area, mask_geom, crs) {
 #' @return Additional width for halo
 #' @keywords internal
 find_halo_width <- function(border_geom, core_width, target_halo_area, mask_geom, crs) {
-  # Similar binary search for halo width
-  line_length <- as.numeric(sf::st_length(border_geom))
+  core_buffer <- border_buffer(border_geom, core_width, mask_geom)
+  core_side1 <- split_by_line(core_buffer, border_geom, crs)$side1
 
-  # Initial guess
-  w_guess <- target_halo_area / (2 * line_length)
-  w_low <- w_guess / 10
-  w_high <- w_guess * 10
+  area_at <- function(w) {
+    total_buffer <- border_buffer(border_geom, core_width + w, mask_geom)
+    total_side1 <- split_by_line(total_buffer, border_geom, crs)$side1
+    as.numeric(sf::st_area(zone_difference(total_side1, core_side1)))
+  }
+
+  search_width(area_at, target_halo_area, border_geom,
+               "Halo width search did not fully converge")
+}
+
+
+#' Buffer a border line and clip the buffer to a mask
+#'
+#' @param border_geom Border line geometry (sfc)
+#' @param width Buffer width
+#' @param mask_geom Optional mask geometry
+#'
+#' @return Buffer polygon (sfc)
+#' @noRd
+border_buffer <- function(border_geom, width, mask_geom) {
+  buffer <- sf::st_buffer(border_geom, width)
+  if (!is.null(mask_geom)) {
+    buffer <- sf::st_intersection(buffer, mask_geom)
+  }
+  sf::st_make_valid(buffer)
+}
+
+
+#' Bisect for the width at which a one-sided area reaches a target
+#'
+#' A strip of width `w` along a line of length `L` covers about `L * w` on
+#' each side of the line, so `target_area / L` is the unmasked estimate. The
+#' search bracket runs from a twentieth of that estimate to five times it,
+#' which leaves room for a mask that removes part of the strip.
+#'
+#' @param area_at Function returning the one-sided area for a given width.
+#' @param target_area Target one-sided area.
+#' @param border_geom Border line geometry (sfc).
+#' @param not_converged Warning text used when the tolerance is not reached.
+#'
+#' @return Width at which `area_at()` is within 1% of `target_area`.
+#' @noRd
+search_width <- function(area_at, target_area, border_geom, not_converged) {
+  w_estimate <- target_area / as.numeric(sf::st_length(border_geom))
+  w_low <- w_estimate / 20
+  w_high <- w_estimate * 5
 
   for (iter in 1:50) {
     w_mid <- (w_low + w_high) / 2
-    total_width <- core_width + w_mid
+    area_mid <- area_at(w_mid)
 
-    # Calculate halo area
-    core_buffer <- sf::st_buffer(border_geom, core_width)
-    total_buffer <- sf::st_buffer(border_geom, total_width)
-
-    if (!is.null(mask_geom)) {
-      core_buffer <- sf::st_intersection(core_buffer, mask_geom)
-      total_buffer <- sf::st_intersection(total_buffer, mask_geom)
-    }
-
-    core_buffer <- sf::st_make_valid(core_buffer)
-    total_buffer <- sf::st_make_valid(total_buffer)
-
-    split_core <- split_by_line(core_buffer, border_geom, crs)
-    split_total <- split_by_line(total_buffer, border_geom, crs)
-
-    halo_side1 <- sf::st_difference(split_total$side1, split_core$side1)
-    halo_side1 <- sf::st_make_valid(halo_side1)
-    area_halo1 <- as.numeric(sf::st_area(halo_side1))
-
-    if (abs(area_halo1 - target_halo_area) / target_halo_area < 0.01) {
+    if (abs(area_mid - target_area) / target_area < 0.01) {
       return(w_mid)
     }
 
-    if (area_halo1 < target_halo_area) {
+    if (area_mid < target_area) {
       w_low <- w_mid
     } else {
       w_high <- w_mid
     }
   }
 
-  warning("Halo width search did not fully converge", call. = FALSE)
+  warning(not_converged, call. = FALSE)
   w_mid
 }
 
 
-#' Split a polygon by a line into two sides
+#' Subtract an inner zone from an outer zone
+#'
+#' @param outer,inner Polygon geometries (sfc); either may be empty.
+#'
+#' @return Valid geometry of `outer` minus `inner`.
+#' @noRd
+zone_difference <- function(outer, inner) {
+  if (all(sf::st_is_empty(outer)) || all(sf::st_is_empty(inner))) {
+    return(outer)
+  }
+  sf::st_make_valid(sf::st_difference(outer, inner))
+}
+
+
+#' Split a polygon along a border line into its two sides
+#'
+#' The polygon is cut along the border and along the straight continuation of
+#' each open border end, and every resulting piece is assigned to the left
+#' (side 1) or right (side 2) of the border by the border segment nearest to
+#' it. The cut is made on the coordinates as planar values.
 #'
 #' @param polygon Polygon geometry to split
 #' @param line Line geometry to split by
@@ -414,157 +437,150 @@ find_halo_width <- function(border_geom, core_width, target_halo_area, mask_geom
 #' @return List with side1 and side2 geometries
 #' @keywords internal
 split_by_line <- function(polygon, line, crs) {
-  # Create a very large polygon that spans the extent
-  bbox <- sf::st_bbox(polygon)
-  expand <- max(bbox["xmax"] - bbox["xmin"], bbox["ymax"] - bbox["ymin"]) * 2
+  empty <- sf::st_sfc(sf::st_polygon(), crs = crs)
 
-  # Get line endpoints and extend
-  line_coords <- sf::st_coordinates(line)
+  poly <- sf::st_set_crs(sf::st_zm(sf::st_geometry(polygon)), NA)
+  poly <- poly[!sf::st_is_empty(poly)]
+  poly <- poly[sf::st_dimension(poly) == 2]
+  if (length(poly) == 0) {
+    return(list(side1 = empty, side2 = empty))
+  }
+  if (any(sf::st_geometry_type(poly) == "GEOMETRYCOLLECTION")) {
+    poly <- sf::st_collection_extract(poly, "POLYGON")
+  }
+  poly <- sf::st_union(poly)
 
-  # Create perpendicular offset polygons on each side of the line
-  # Use st_buffer with single side (not available in sf, so use workaround)
+  border <- sf::st_set_crs(sf::st_zm(sf::st_geometry(line)), NA)
+  bbox <- sf::st_bbox(c(sf::st_as_sfc(sf::st_bbox(poly)),
+                        sf::st_as_sfc(sf::st_bbox(border))))
+  reach <- 2 * sqrt((bbox[["xmax"]] - bbox[["xmin"]])^2 +
+                      (bbox[["ymax"]] - bbox[["ymin"]])^2)
+  blades <- border_blades(border, reach)
 
-  # Alternative: create a blade polygon from the line and split
-  # Buffer the line slightly and use that to create two half-planes
+  blade_lines <- sf::st_sfc(lapply(blades, function(blade) sf::st_linestring(blade$xy)))
+  boundary <- sf::st_cast(sf::st_boundary(poly), "MULTILINESTRING")
+  network <- sf::st_union(c(boundary, sf::st_cast(blade_lines, "MULTILINESTRING")))
+  faces <- sf::st_collection_extract(sf::st_polygonize(network), "POLYGON")
+  inside <- lengths(sf::st_intersects(sf::st_point_on_surface(faces), poly)) > 0
+  faces <- faces[inside]
 
-  # Simpler approach: use sf::st_split if available, otherwise use blade method
-  tryCatch({
-    # Try using lwgeom::st_split if available
-    if (requireNamespace("lwgeom", quietly = TRUE)) {
-      split_geom <- lwgeom::st_split(polygon, line)
-      parts <- sf::st_collection_extract(split_geom, "POLYGON")
+  face_side <- side_of_border(sf::st_coordinates(sf::st_point_on_surface(faces)), blades)
 
-      if (length(parts) >= 2) {
-        # Assign to sides based on centroid position relative to line
-        centroids <- sf::st_centroid(parts)
-        # Determine which side each part is on
-        # Use signed distance or cross product
-        side_assignments <- determine_sides(centroids, line)
+  collect <- function(side) {
+    if (!any(face_side == side)) {
+      return(empty)
+    }
+    sf::st_set_crs(sf::st_union(faces[face_side == side]), crs)
+  }
 
-        side1_idx <- which(side_assignments == 1)
-        side2_idx <- which(side_assignments == 2)
+  list(side1 = collect(1L), side2 = collect(2L))
+}
 
-        side1 <- sf::st_union(parts[side1_idx])
-        side2 <- sf::st_union(parts[side2_idx])
 
-        return(list(side1 = side1, side2 = side2))
+#' Border parts with their open ends continued in a straight line
+#'
+#' Each connected part of the border becomes one blade. An open end is
+#' continued along the direction of its end segment for `reach` units, or up
+#' to the first place where that continuation meets the border again.
+#'
+#' @param border Border line geometry (sfc) without CRS.
+#' @param reach Length of the continuation of an open end.
+#'
+#' @return List of blades, each a list with the vertex matrix `xy` and the
+#'   flag `closed`.
+#' @noRd
+border_blades <- function(border, reach) {
+  merged <- sf::st_union(border)
+  if (inherits(merged[[1]], "MULTILINESTRING")) {
+    merged <- sf::st_line_merge(merged)
+  }
+  parts <- lapply(sf::st_cast(merged, "LINESTRING"), function(part) {
+    xy <- unclass(part)[, 1:2, drop = FALSE]
+    repeated <- c(FALSE, rowSums(abs(diff(xy))) == 0)
+    xy[!repeated, , drop = FALSE]
+  })
+  parts <- parts[vapply(parts, nrow, integer(1)) >= 2]
+
+  segments <- do.call(rbind, lapply(parts, function(xy) {
+    cbind(xy[-nrow(xy), , drop = FALSE], xy[-1, , drop = FALSE])
+  }))
+
+  # End of the continuation that starts at `from` and points away from `inner`
+  continue_end <- function(from, inner) {
+    direction <- (from - inner) / sqrt(sum((from - inner)^2))
+    ex <- segments[, 3] - segments[, 1]
+    ey <- segments[, 4] - segments[, 2]
+    ax <- segments[, 1] - from[1]
+    ay <- segments[, 2] - from[2]
+    denom <- direction[1] * ey - direction[2] * ex
+    along_ray <- (ax * ey - ay * ex) / denom
+    along_segment <- (ax * direction[2] - ay * direction[1]) / denom
+    crossing <- is.finite(along_ray) & along_ray > reach * 1e-9 &
+      along_ray <= reach & along_segment >= 0 & along_segment <= 1
+    from + direction * if (any(crossing)) min(along_ray[crossing]) else reach
+  }
+
+  lapply(parts, function(xy) {
+    n <- nrow(xy)
+    closed <- all(xy[1, ] == xy[n, ])
+    if (!closed) {
+      xy <- rbind(continue_end(xy[1, ], xy[2, ]), xy, continue_end(xy[n, ], xy[n - 1, ]))
+    }
+    list(xy = unname(xy), closed = closed)
+  })
+}
+
+
+#' Side of the border on which each location lies
+#'
+#' The side is taken from the nearest border segment: left of its direction
+#' of travel is side 1, right is side 2, and a location on the line itself
+#' counts as side 1. Where the nearest border location is a vertex, the
+#' location lies on the outside of the turn the border makes there, which is
+#' the right for a left turn and the left for a right turn.
+#'
+#' @param xy Two-column matrix of locations.
+#' @param blades Blades as returned by `border_blades()`.
+#'
+#' @return Integer vector of side assignments (1 or 2).
+#' @noRd
+side_of_border <- function(xy, blades) {
+  side_of_blade <- function(p, blade) {
+    n_seg <- nrow(blade$xy) - 1L
+    a <- blade$xy[-(n_seg + 1L), , drop = FALSE]
+    e <- blade$xy[-1, , drop = FALSE] - a
+    rel_x <- p[1] - a[, 1]
+    rel_y <- p[2] - a[, 2]
+
+    along <- (rel_x * e[, 1] + rel_y * e[, 2]) / rowSums(e^2)
+    clamped <- pmin(1, pmax(0, along))
+    dist2 <- (rel_x - clamped * e[, 1])^2 + (rel_y - clamped * e[, 2])^2
+    j <- which.min(dist2)
+
+    side <- if (e[j, 1] * rel_y[j] - e[j, 2] * rel_x[j] >= 0) 1L else 2L
+
+    if (along[j] < 0 || along[j] > 1) {
+      before <- if (along[j] < 0) j - 1L else j
+      after <- before + 1L
+      if (blade$closed) {
+        before <- (before - 1L) %% n_seg + 1L
+        after <- (after - 1L) %% n_seg + 1L
+      }
+      if (before >= 1L && after <= n_seg) {
+        turn <- e[before, 1] * e[after, 2] - e[before, 2] * e[after, 1]
+        if (turn != 0) {
+          side <- if (turn > 0) 2L else 1L
+        }
       }
     }
 
-    # Fallback: use buffer-based splitting
-    split_by_buffer(polygon, line, crs)
+    c(dist2[j], side)
+  }
 
-  }, error = function(e) {
-    # Fallback
-    split_by_buffer(polygon, line, crs)
-  })
-}
-
-
-#' Determine which side of a line each point is on
-#'
-#' @param points Points to classify
-#' @param line Line geometry
-#'
-#' @return Vector of side assignments (1 or 2)
-#' @keywords internal
-determine_sides <- function(points, line) {
-  # Get line direction
-  coords <- sf::st_coordinates(line)
-
-  # Use first and last points to determine line direction
-  p1 <- coords[1, c("X", "Y")]
-  p2 <- coords[nrow(coords), c("X", "Y")]
-
-  # Direction vector
-  dx <- p2["X"] - p1["X"]
-  dy <- p2["Y"] - p1["Y"]
-
-  # For each point, compute cross product to determine side
-  pt_coords <- sf::st_coordinates(points)
-
-  sides <- sapply(seq_len(nrow(pt_coords)), function(i) {
-    px <- pt_coords[i, "X"] - p1["X"]
-    py <- pt_coords[i, "Y"] - p1["Y"]
-
-    # Cross product: dx*py - dy*px
-    cross <- dx * py - dy * px
-
-    if (cross >= 0) 1 else 2
-  })
-
-  sides
-}
-
-
-#' Split polygon using buffer method (fallback)
-#'
-#' @param polygon Polygon to split
-#' @param line Line to split by
-#' @param crs CRS
-#'
-#' @return List with side1 and side2
-#' @keywords internal
-split_by_buffer <- function(polygon, line, crs) {
-  # Create a thin blade along the line
-  blade_width <- 0.001 # Very thin
-
-  # Get bounding box and create half-planes
-  bbox <- sf::st_bbox(polygon)
-  expand <- max(bbox["xmax"] - bbox["xmin"], bbox["ymax"] - bbox["ymin"]) * 3
-
-  # Get line endpoints
-  coords <- sf::st_coordinates(line)
-  p1 <- coords[1, c("X", "Y")]
-  p2 <- coords[nrow(coords), c("X", "Y")]
-
-  # Direction and perpendicular
-  dx <- p2["X"] - p1["X"]
-  dy <- p2["Y"] - p1["Y"]
-  len <- sqrt(dx^2 + dy^2)
-  dx <- dx / len
-  dy <- dy / len
-
-  # Perpendicular direction
-  px <- -dy
-  py <- dx
-
-  # Create two half-plane polygons
-  # Side 1: offset in perpendicular direction
-  # Side 2: offset in opposite perpendicular direction
-
-  # Extend line endpoints far beyond bbox
-  ext1 <- c(p1["X"] - dx * expand, p1["Y"] - dy * expand)
-  ext2 <- c(p2["X"] + dx * expand, p2["Y"] + dy * expand)
-
-  # Create side 1 polygon (perpendicular offset)
-  side1_poly <- sf::st_polygon(list(rbind(
-    ext1,
-    ext2,
-    c(ext2[1] + px * expand * 2, ext2[2] + py * expand * 2),
-    c(ext1[1] + px * expand * 2, ext1[2] + py * expand * 2),
-    ext1
-  )))
-  side1_poly <- sf::st_sfc(side1_poly, crs = crs)
-
-  # Create side 2 polygon (opposite perpendicular)
-  side2_poly <- sf::st_polygon(list(rbind(
-    ext1,
-    ext2,
-    c(ext2[1] - px * expand * 2, ext2[2] - py * expand * 2),
-    c(ext1[1] - px * expand * 2, ext1[2] - py * expand * 2),
-    ext1
-  )))
-  side2_poly <- sf::st_sfc(side2_poly, crs = crs)
-
-  # Intersect with original polygon
-  side1 <- sf::st_intersection(polygon, side1_poly)
-  side2 <- sf::st_intersection(polygon, side2_poly)
-
-  side1 <- sf::st_make_valid(side1)
-  side2 <- sf::st_make_valid(side2)
-
-  list(side1 = side1, side2 = side2)
+  vapply(seq_len(nrow(xy)), function(i) {
+    per_blade <- vapply(blades, function(blade) side_of_blade(xy[i, 1:2], blade), numeric(2))
+    as.integer(per_blade[2, which.min(per_blade[1, ])])
+  }, integer(1))
 }
 
 
@@ -576,7 +592,7 @@ split_by_buffer <- function(polygon, line, crs) {
 #' @return sfc polygon
 #' @keywords internal
 bbox_to_polygon <- function(bbox, crs) {
-  if (inherits(bbox, "sf") || inherits(bbox, "sfc")) {
+  if (!inherits(bbox, "bbox")) {
     bbox <- sf::st_bbox(bbox)
   }
 

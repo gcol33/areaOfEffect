@@ -1,5 +1,9 @@
 # areaOfEffect (development version)
 
+* `aoe_border()` now assigns sides along the whole border. A location is on the left or the right of the border according to the border segment nearest to it; before, the buffer was cut along the straight line through the first and last vertex of the border, so for a curved border locations on both sides of the line could receive the same side. Results for straight borders are unchanged. The split no longer uses lwgeom, which is dropped from Suggests.
+* `aoe_border()` transforms `sf` points to the CRS of `border` instead of failing with `st_crs(x) == st_crs(y) is not TRUE`.
+* `aoe_border()` checks `width`, `area`, `halo_width` and `halo_area` and reports which argument is not a single positive number. `halo_width = 0` is accepted and gives core zones only.
+* `aoe_border()` accepts `bbox` as a named vector, as documented.
 * `aoe()`, `get_country()` and subsetting of the bundled `countries` data no longer fail with "sf_column does not point to a geometry column" when sf is not attached: the package now imports from sf, so sf's S3 methods are registered whenever areaOfEffect is loaded.
 
 # areaOfEffect 0.2.5

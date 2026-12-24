@@ -65,7 +65,6 @@ areaOfEffect is an R package for spatial support classification in ecological an
 ### Key Dependencies
 
 - **sf**: All spatial operations (required)
-- **lwgeom**: Optional, used for `st_split()` in border splitting (fallback exists)
 
 ## Code Patterns
 

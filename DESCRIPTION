@@ -21,7 +21,6 @@ Imports:
     sf
 Suggests:
     ggplot2,
-    lwgeom,
     testthat (>= 3.0.0),
     knitr,
     rmarkdown,
@@ -32,4 +31,4 @@ Depends:
     R (>= 3.5)
 LazyData: true
 LazyDataCompression: xz
-Config/roxygen2/version: 8.0.0
+Config/roxygen2/version: 8.1.0

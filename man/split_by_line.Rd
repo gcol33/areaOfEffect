@@ -2,7 +2,7 @@
 % Please edit documentation in R/aoe_border.R
 \name{split_by_line}
 \alias{split_by_line}
-\title{Split a polygon by a line into two sides}
+\title{Split a polygon along a border line into its two sides}
 \usage{
 split_by_line(polygon, line, crs)
 }
@@ -17,6 +17,9 @@ split_by_line(polygon, line, crs)
 List with side1 and side2 geometries
 }
 \description{
-Split a polygon by a line into two sides
+The polygon is cut along the border and along the straight continuation of
+each open border end, and every resulting piece is assigned to the left
+(side 1) or right (side 2) of the border by the border segment nearest to
+it. The cut is made on the coordinates as planar values.
 }
 \keyword{internal}
