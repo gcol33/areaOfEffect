@@ -243,7 +243,7 @@ for (i in seq_len(n)) {
   }, error = function(e) {
     message(sprintf("    Warning: Failed for %s: %s", countries_ea$name[i], e$message))
     halo_scales[i] <<- NA
-    halo_geoms[[i]] <<- NULL
+    halo_geoms[i] <<- list(NULL)
   })
 }
 
@@ -304,10 +304,13 @@ countries <- fix_s2(countries, "countries")
 land <- fix_s2(land, "land")
 # The halos ship as a dataset and are not used by the package functions, so
 # one that cannot be made valid on the sphere is kept and reported.
-for (iso in names(country_halos)) {
-  if (!is.null(country_halos[[iso]]))
-    country_halos[[iso]] <- fix_s2(country_halos[[iso]], paste0("halo_", iso),
-                                   required = FALSE)
+# Elements are addressed by position: dependent territories share the ISO3 code
+# of their sovereign state.
+for (i in seq_along(country_halos)) {
+  if (!is.null(country_halos[[i]]))
+    country_halos[[i]] <- fix_s2(country_halos[[i]],
+                                 paste0("halo_", countries$name[i]),
+                                 required = FALSE)
 }
 
 

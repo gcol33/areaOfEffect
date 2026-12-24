@@ -5,9 +5,15 @@
 \alias{country_halos}
 \title{Pre-computed Equal-Area Country Halos}
 \format{
-A named list with ISO3 country codes as names. Each element is
+A named list with one element per row of \link{countries}, in the same
+order, and the ISO3 codes of \link{countries} as names. Each element is
 either an \code{sfc} geometry (POLYGON or MULTIPOLYGON) in WGS84, or NULL
 if computation failed for that country.
+
+Some dependent territories carry the ISO code of their sovereign state
+(Clipperton I. is "FRA", Baikonur is "KAZ"). Selecting by code, as in
+\code{country_halos[["FRA"]]}, returns the halo of the state; the halo of a
+territory is selected by its row in \link{countries}.
 }
 \source{
 Computed from Natural Earth country polygons and land mask.
@@ -27,6 +33,9 @@ boundary and the expanded boundary, clipped to land.
 \examples{
 # Get France's equal-area halo
 france_halo <- country_halos[["FRA"]]
+
+# A territory that shares its code with a state
+baikonur_halo <- country_halos[[which(countries$name == "Baikonur")]]
 
 }
 \keyword{datasets}

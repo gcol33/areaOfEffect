@@ -67,15 +67,24 @@ utils::globalVariables(c("countries", "land", "country_halos"))
 #' Each halo is a "donut" shape: the area between the original country
 #' boundary and the expanded boundary, clipped to land.
 #'
-#' @format A named list with ISO3 country codes as names. Each element is
+#' @format A named list with one element per row of [countries], in the same
+#'   order, and the ISO3 codes of [countries] as names. Each element is
 #'   either an `sfc` geometry (POLYGON or MULTIPOLYGON) in WGS84, or NULL
 #'   if computation failed for that country.
+#'
+#'   Some dependent territories carry the ISO code of their sovereign state
+#'   (Clipperton I. is "FRA", Baikonur is "KAZ"). Selecting by code, as in
+#'   `country_halos[["FRA"]]`, returns the halo of the state; the halo of a
+#'   territory is selected by its row in [countries].
 #'
 #' @source Computed from Natural Earth country polygons and land mask.
 #'
 #' @examples
 #' # Get France's equal-area halo
 #' france_halo <- country_halos[["FRA"]]
+#'
+#' # A territory that shares its code with a state
+#' baikonur_halo <- country_halos[[which(countries$name == "Baikonur")]]
 #'
 #' @keywords datasets
 "country_halos"
