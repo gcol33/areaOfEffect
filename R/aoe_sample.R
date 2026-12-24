@@ -180,6 +180,23 @@ aoe_sample.aoe_result <- function(x, n = NULL, ratio = c(core = 0.5, halo = 0.5)
 }
 
 
+#' Draw row indices from a stratum
+#'
+#' `sample()` treats a single number `k` as `1:k`, so a stratum holding one
+#' row would be sampled from all rows up to that index. Indexing through
+#' `sample.int()` always draws from `idx` itself.
+#'
+#' @param idx Integer vector of row indices in the stratum
+#' @param size Number of indices to draw
+#' @param replace Logical, sample with replacement
+#'
+#' @return Integer vector of length `size` taken from `idx`
+#' @noRd
+sample_indices <- function(idx, size, replace) {
+  idx[sample.int(length(idx), size, replace = replace)]
+}
+
+
 #' Sample from a single stratum (internal)
 #' @noRd
 sample_stratum <- function(x, n, ratio, replace) {
@@ -222,7 +239,7 @@ sample_stratum <- function(x, n, ratio, replace) {
   if (actual_core == 0 && length(core_idx) == 0) {
     sampled_core <- integer(0)
   } else if (actual_core > 0 && length(core_idx) > 0) {
-    sampled_core <- sample(core_idx, actual_core, replace = replace)
+    sampled_core <- sample_indices(core_idx, actual_core, replace)
   } else if (actual_core > 0 && length(core_idx) == 0) {
     sampled_core <- integer(0)
     actual_core <- 0
@@ -233,7 +250,7 @@ sample_stratum <- function(x, n, ratio, replace) {
   if (actual_halo == 0 && length(halo_idx) == 0) {
     sampled_halo <- integer(0)
   } else if (actual_halo > 0 && length(halo_idx) > 0) {
-    sampled_halo <- sample(halo_idx, actual_halo, replace = replace)
+    sampled_halo <- sample_indices(halo_idx, actual_halo, replace)
   } else if (actual_halo > 0 && length(halo_idx) == 0) {
     sampled_halo <- integer(0)
     actual_halo <- 0

@@ -817,13 +817,13 @@ aoe_sample.aoe_border_result <- function(x, n = NULL,
 
   # Sample
   sampled_g1 <- if (actual_g1 > 0 && length(group1_idx) > 0) {
-    sample(group1_idx, actual_g1, replace = replace)
+    sample_indices(group1_idx, actual_g1, replace)
   } else {
     integer(0)
   }
 
   sampled_g2 <- if (actual_g2 > 0 && length(group2_idx) > 0) {
-    sample(group2_idx, actual_g2, replace = replace)
+    sample_indices(group2_idx, actual_g2, replace)
   } else {
     integer(0)
   }

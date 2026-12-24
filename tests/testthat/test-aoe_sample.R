@@ -330,3 +330,59 @@ test_that("aoe_sample handles only core or only halo points", {
   expect_equal(nrow(sampled_all_core), 3)
   expect_true(all(sampled_all_core$aoe_class == "core"))
 })
+
+test_that("a stratum with a single row is sampled from that row only", {
+  support <- sf::st_as_sf(
+    data.frame(id = 1),
+    geometry = sf::st_sfc(sf::st_polygon(list(
+      cbind(c(0, 100, 100, 0, 0), c(0, 0, 100, 100, 0))
+    ))),
+    crs = 32631
+  )
+  # Five halo points first, one core point last: the core stratum is row 6
+  pts <- sf::st_as_sf(
+    data.frame(id = 1:6),
+    geometry = sf::st_sfc(c(
+      lapply(1:5, function(i) sf::st_point(c(110 + i, 50))),
+      list(sf::st_point(c(50, 50)))
+    )),
+    crs = 32631
+  )
+  result <- aoe(pts, support, scale = 1)
+  expect_equal(sum(result$aoe_class == "core"), 1)
+
+  for (seed in 1:20) {
+    set.seed(seed)
+    sampled <- aoe_sample(result, n = 2)
+    expect_equal(sum(sampled$aoe_class == "core"), 1)
+    expect_equal(sum(sampled$aoe_class == "halo"), 1)
+  }
+})
+
+test_that("border sampling draws a single-row stratum from that row only", {
+  border <- sf::st_as_sf(
+    data.frame(id = 1),
+    geometry = sf::st_sfc(sf::st_linestring(matrix(
+      c(0, 0, 0, 100), ncol = 2, byrow = TRUE
+    ))),
+    crs = 32631
+  )
+  # Five points on one side first, one point on the other side last
+  pts <- sf::st_as_sf(
+    data.frame(id = 1:6),
+    geometry = sf::st_sfc(c(
+      lapply(1:5, function(i) sf::st_point(c(5, 10 * i))),
+      list(sf::st_point(c(-5, 50)))
+    )),
+    crs = 32631
+  )
+  result <- aoe_border(pts, border, width = 20)
+  expect_equal(as.vector(table(result$side)[c("side_1", "side_2")]), c(1, 5))
+
+  for (seed in 1:20) {
+    set.seed(seed)
+    sampled <- aoe_sample(result, n = 2)
+    expect_equal(sum(sampled$side == "side_1"), 1)
+    expect_equal(sum(sampled$side == "side_2"), 1)
+  }
+})
